@@ -231,7 +231,7 @@ Future<void> atender(HttpRequest requisicao) async {
 
       // GET /estoque
       if (partes.first == 'estoque') {
-        final resultado = await conexao!.execute(
+        final resultado = await conexao.execute(
           'SELECT `idEstoque`, `marcaCarro`, `modeloCarro`, '
           '`anoCarro`, `quantidadeCarro` '
           'FROM `tableestoquecarros` '
@@ -330,7 +330,7 @@ Future<void> atender(HttpRequest requisicao) async {
 
       // POST /estoque
       if (partes.first == 'estoque') {
-        await conexao!.execute(
+        await conexao.execute(
           'INSERT INTO `tableestoquecarros` '
           '(`marcaCarro`, `modeloCarro`, `anoCarro`, `quantidadeCarro`) '
           'VALUES (:marca, :modelo, :ano, :quantidade)',
@@ -342,7 +342,7 @@ Future<void> atender(HttpRequest requisicao) async {
           },
         );
 
-        final resultadoId = await conexao!.execute(
+        final resultadoId = await conexao.execute(
           'SELECT LAST_INSERT_ID() AS id',
         );
 
@@ -399,16 +399,16 @@ Future<void> atender(HttpRequest requisicao) async {
     // =========================
 
     final existente = partes.first == 'cliente'
-        ? await conexao!.execute(
+        ? await conexao.execute(
             'SELECT `idCliente` FROM `tabelacadastrocliente` WHERE `idCliente` = :id',
             {'id': id},
           )
         : partes.first == 'estoque'
-            ? await conexao!.execute(
+            ? await conexao.execute(
                 'SELECT `idEstoque` FROM `tableestoquecarros` WHERE `idEstoque` = :id',
                 {'id': id},
               )
-            : await conexao!.execute(
+            : await conexao.execute(
                 'SELECT `idCarro` FROM `tabelaCadastroCarros` WHERE `idCarro` = :id',
                 {'id': id},
               );
@@ -464,7 +464,7 @@ Future<void> atender(HttpRequest requisicao) async {
 
       // PUT /estoque
       if (partes.first == 'estoque') {
-        await conexao!.execute(
+        await conexao.execute(
           'UPDATE `tableestoquecarros` SET '
           '`marcaCarro` = :marca, '
           '`modeloCarro` = :modelo, '
@@ -526,6 +526,22 @@ Future<void> atender(HttpRequest requisicao) async {
     // =========================
 
     if (metodo == 'DELETE') {
+      // DELETE /estoque/{id}
+      if (partes.first == 'estoque') {
+        await conexao.execute(
+          'DELETE FROM `tableestoquecarros` '
+          'WHERE `idEstoque` = :id',
+          {'id': id},
+        );
+
+        await responder(
+          requisicao.response,
+          200,
+          {'mensagem': 'Item do estoque excluido.'},
+        );
+
+        return;
+      }
       // DELETE /cliente/{id}
       if (partes.first == 'cliente') {
         await conexao.execute(
