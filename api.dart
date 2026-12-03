@@ -77,6 +77,35 @@ Future<Map<String, String>?> lerCliente(HttpRequest requisicao) async {
   };
 }
 
+Future<Map<String, dynamic>?> lerEstoque(HttpRequest requisicao) async {
+  final texto = await utf8.decoder.bind(requisicao).join();
+  final dados = jsonDecode(texto);
+
+  if (dados is! Map ||
+      dados['marcaCarro'] is! String ||
+      dados['modeloCarro'] is! String ||
+      dados['anoCarro'] is! int ||
+      dados['quantidadeCarro'] is! int) {
+    return null;
+  }
+
+  final marca = (dados['marcaCarro'] as String).trim();
+  final modelo = (dados['modeloCarro'] as String).trim();
+  final ano = dados['anoCarro'] as int;
+  final quantidade = dados['quantidadeCarro'] as int;
+
+  if (marca.isEmpty || modelo.isEmpty || ano <= 0 || quantidade < 0) {
+    return null;
+  }
+
+  return {
+    'marcaCarro': marca,
+    'modeloCarro': modelo,
+    'anoCarro': ano,
+    'quantidadeCarro': quantidade,
+  };
+}
+
 Future<void> atender(HttpRequest requisicao) async {
   final metodo = requisicao.method;
   final partes = requisicao.uri.pathSegments;
@@ -86,7 +115,7 @@ Future<void> atender(HttpRequest requisicao) async {
   try {
     // Verifica a rota
     if (partes.isEmpty ||
-        !['carros', 'cliente'].contains(partes.first) ||
+        !['carros', 'cliente', 'estoque'].contains(partes.first) ||
         partes.length > 2) {
       await responder(
         requisicao.response,
@@ -129,6 +158,7 @@ Future<void> atender(HttpRequest requisicao) async {
 
     Map<String, String>? carro;
     Map<String, String>? cliente;
+    Map<String, dynamic>? estoque;
 
     // Lê os dados enviados no POST ou PUT
     if (metodo == 'POST' || metodo == 'PUT') {
@@ -136,22 +166,26 @@ Future<void> atender(HttpRequest requisicao) async {
         cliente = await lerCliente(requisicao);
 
         if (cliente == null) {
-          await responder(
-            requisicao.response,
-            400,
-            {'erro': 'Informe um nomeCliente válido.'},
-          );
+          await responder(requisicao.response, 400,
+              {'erro': 'Informe um nomeCliente válido.'});
+          return;
+        }
+      } else if (partes.first == 'estoque') {
+        estoque = await lerEstoque(requisicao);
+
+        if (estoque == null) {
+          await responder(requisicao.response, 400, {
+            'erro':
+                'Informe marcaCarro, modeloCarro, anoCarro e quantidadeCarro válidos.'
+          });
           return;
         }
       } else {
         carro = await lerCarro(requisicao);
 
         if (carro == null) {
-          await responder(
-            requisicao.response,
-            400,
-            {'erro': 'Informe marcaCarro, placaCarro e proprietarioCarro.'},
-          );
+          await responder(requisicao.response, 400,
+              {'erro': 'Informe marcaCarro, placaCarro e proprietarioCarro.'});
           return;
         }
       }
@@ -190,6 +224,39 @@ Future<void> atender(HttpRequest requisicao) async {
           requisicao.response,
           200,
           clientes,
+        );
+
+        return;
+      }
+
+      // GET /estoque
+      if (partes.first == 'estoque') {
+        final resultado = await conexao!.execute(
+          'SELECT `idEstoque`, `marcaCarro`, `modeloCarro`, '
+          '`anoCarro`, `quantidadeCarro` '
+          'FROM `tableestoquecarros` '
+          'ORDER BY `idEstoque`',
+        );
+
+        final estoques = resultado.rows.map((linha) {
+          final dados = linha.assoc();
+
+          return {
+            'idEstoque':
+                int.tryParse(dados['idEstoque'] ?? '') ?? dados['idEstoque'],
+            'marcaCarro': dados['marcaCarro'],
+            'modeloCarro': dados['modeloCarro'],
+            'anoCarro':
+                int.tryParse(dados['anoCarro'] ?? '') ?? dados['anoCarro'],
+            'quantidadeCarro': int.tryParse(dados['quantidadeCarro'] ?? '') ??
+                dados['quantidadeCarro'],
+          };
+        }).toList();
+
+        await responder(
+          requisicao.response,
+          200,
+          estoques,
         );
 
         return;
@@ -261,6 +328,40 @@ Future<void> atender(HttpRequest requisicao) async {
         return;
       }
 
+      // POST /estoque
+      if (partes.first == 'estoque') {
+        await conexao!.execute(
+          'INSERT INTO `tableestoquecarros` '
+          '(`marcaCarro`, `modeloCarro`, `anoCarro`, `quantidadeCarro`) '
+          'VALUES (:marca, :modelo, :ano, :quantidade)',
+          {
+            'marca': estoque!['marcaCarro'],
+            'modelo': estoque['modeloCarro'],
+            'ano': estoque['anoCarro'],
+            'quantidade': estoque['quantidadeCarro'],
+          },
+        );
+
+        final resultadoId = await conexao!.execute(
+          'SELECT LAST_INSERT_ID() AS id',
+        );
+
+        final novoId = int.tryParse(
+          resultadoId.rows.first.colByName('id') ?? '',
+        );
+
+        await responder(
+          requisicao.response,
+          201,
+          {
+            'idEstoque': novoId,
+            ...estoque,
+          },
+        );
+
+        return;
+      }
+
       // POST /carros
       await conexao.execute(
         'INSERT INTO `tabelaCadastroCarros` '
@@ -298,18 +399,19 @@ Future<void> atender(HttpRequest requisicao) async {
     // =========================
 
     final existente = partes.first == 'cliente'
-        ? await conexao.execute(
-            'SELECT `idCliente` '
-            'FROM `tabelacadastrocliente` '
-            'WHERE `idCliente` = :id',
+        ? await conexao!.execute(
+            'SELECT `idCliente` FROM `tabelacadastrocliente` WHERE `idCliente` = :id',
             {'id': id},
           )
-        : await conexao.execute(
-            'SELECT `idCarro` '
-            'FROM `tabelaCadastroCarros` '
-            'WHERE `idCarro` = :id',
-            {'id': id},
-          );
+        : partes.first == 'estoque'
+            ? await conexao!.execute(
+                'SELECT `idEstoque` FROM `tableestoquecarros` WHERE `idEstoque` = :id',
+                {'id': id},
+              )
+            : await conexao!.execute(
+                'SELECT `idCarro` FROM `tabelaCadastroCarros` WHERE `idCarro` = :id',
+                {'id': id},
+              );
 
     if (existente.rows.isEmpty) {
       await responder(
@@ -318,10 +420,11 @@ Future<void> atender(HttpRequest requisicao) async {
         {
           'erro': partes.first == 'cliente'
               ? 'Cliente nao encontrado.'
-              : 'Carro nao encontrado.'
+              : partes.first == 'estoque'
+                  ? 'Item de estoque nao encontrado.'
+                  : 'Carro nao encontrado.'
         },
       );
-
       return;
     }
 
@@ -353,6 +456,37 @@ Future<void> atender(HttpRequest requisicao) async {
             'mensagem': 'Cliente atualizado.',
             'idCliente': id,
             ...cliente,
+          },
+        );
+
+        return;
+      }
+
+      // PUT /estoque
+      if (partes.first == 'estoque') {
+        await conexao!.execute(
+          'UPDATE `tableestoquecarros` SET '
+          '`marcaCarro` = :marca, '
+          '`modeloCarro` = :modelo, '
+          '`anoCarro` = :ano, '
+          '`quantidadeCarro` = :quantidade '
+          'WHERE `idEstoque` = :id',
+          {
+            'marca': estoque!['marcaCarro'],
+            'modelo': estoque['modeloCarro'],
+            'ano': estoque['anoCarro'],
+            'quantidade': estoque['quantidadeCarro'],
+            'id': id,
+          },
+        );
+
+        await responder(
+          requisicao.response,
+          200,
+          {
+            'mensagem': 'Estoque atualizado.',
+            'idEstoque': id,
+            ...estoque,
           },
         );
 
